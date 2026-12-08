@@ -1,0 +1,112 @@
+name: Build VyOS ISO
+
+# Secure Boot signing (optional). Set all three repository secrets, or none:
+#   SB_LINUX_KEY   - PEM private key that signs the Linux Kernel
+#   SB_LINUX_CERT  - PEM certificate for SB_LINUX_KEY
+#   SB_CA_CERT     - PEM CA certificate that issued SB_LINUX_CERT (the MOK
+#                    to enroll; put in the image as vyos-dev-<year>-shim.der)
+# With no secrets, the ISO is built without a Secure Boot signature.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: Build type
+        type: choice
+        options:
+          - development
+          - release
+        default: development
+      version:
+        description: Version string (empty = date based)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  set_config:
+    runs-on: ubuntu-latest
+    outputs:
+      container_image: ${{ steps.config.outputs.container_image }}
+      version: ${{ steps.config.outputs.version }}
+    steps:
+      - name: Set configuration
+        id: config
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          echo "container_image=ghcr.io/${GITHUB_REPOSITORY,,}:${DEFAULT_BRANCH}" >> "$GITHUB_OUTPUT"
+          echo "version=${INPUT_VERSION:-$(date -u +'%Y.%m.%d-%H%M')}" >> "$GITHUB_OUTPUT"
+
+  build_iso:
+    needs: set_config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: ${{ needs.set_config.outputs.container_image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --sysctl net.ipv6.conf.lo.disable_ipv6=0 --privileged
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Secure Boot signing material
+        env:
+          SB_LINUX_KEY: ${{ secrets.SB_LINUX_KEY }}
+          SB_LINUX_CERT: ${{ secrets.SB_LINUX_CERT }}
+          SB_CA_CERT: ${{ secrets.SB_CA_CERT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$SB_LINUX_KEY" && -z "$SB_LINUX_CERT" && -z "$SB_CA_CERT" ]]; then
+            echo "::warning::No Secure Boot secrets set - building an unsigned image"
+            exit 0
+          fi
+          if [[ -z "$SB_LINUX_KEY" || -z "$SB_LINUX_CERT" || -z "$SB_CA_CERT" ]]; then
+            echo "::error::Set all of SB_LINUX_KEY, SB_LINUX_CERT and SB_CA_CERT, or none"
+            exit 1
+          fi
+          # The signing hook and smoketests use the current year in the file names
+          YEAR=$(date +%Y)
+          DIR=data/certificates
+          umask 077
+          printf '%s\n' "$SB_LINUX_KEY"  > "$DIR/vyos-dev-${YEAR}-linux.key"
+          printf '%s\n' "$SB_LINUX_CERT" > "$DIR/vyos-dev-${YEAR}-linux.pem"
+          printf '%s\n' "$SB_CA_CERT" | openssl x509 -outform DER -out "$DIR/vyos-dev-${YEAR}-shim.der"
+          chmod 644 "$DIR/vyos-dev-${YEAR}-linux.pem" "$DIR/vyos-dev-${YEAR}-shim.der"
+          openssl verify -CAfile <(printf '%s\n' "$SB_CA_CERT") "$DIR/vyos-dev-${YEAR}-linux.pem"
+
+      - name: Build ISO image
+        shell: bash
+        env:
+          BUILD_BY: ${{ github.repository_owner }}@github
+          BUILD_TYPE: ${{ inputs.build_type }}
+          VERSION: ${{ needs.set_config.outputs.version }}
+        run: |
+          sudo --preserve-env ./build-vyos-image \
+            --architecture amd64 \
+            --build-by "$BUILD_BY" \
+            --build-type "$BUILD_TYPE" \
+            --debian-mirror http://deb.debian.org/debian/ \
+            --debian-security-mirror http://deb.debian.org/debian-security \
+            --version "$VERSION" \
+            generic
+
+      - name: Remove signing key
+        if: always()
+        shell: bash
+        run: rm -f data/certificates/vyos-dev-*-linux.key
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vyos-${{ needs.set_config.outputs.version }}
+          retention-days: 7
+          path: |
+            build/vyos-*.iso
+            build/manifest.json
