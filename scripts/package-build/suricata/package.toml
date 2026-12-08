@@ -1,0 +1,7 @@
+[[packages]]
+name = "suricata"
+commit_id = "debian/1%8.0.8-1_deb12+1"
+scm_url = "https://salsa.debian.org/pkg-suricata-team/pkg-suricata.git"
+# The orig tarball leaves out every .github folder, but dpkg-source ignores
+# only the top-level one. Remove the nested folder so both trees match.
+pre_build_hook = "rm -rf suricata-update/.github"
