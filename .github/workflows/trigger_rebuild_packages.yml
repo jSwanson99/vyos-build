@@ -69,6 +69,8 @@ jobs:
             linux-kernel:
               - 'data/defaults.toml'
               - 'scripts/package-build/linux-kernel/**'
+            mullvad-upgrade-tunnel:
+              - 'scripts/package-build/mullvad-upgrade-tunnel/**'
             ndppd:
               - 'scripts/package-build/ndppd/**'
             net-snmp:
@@ -220,6 +222,10 @@ jobs:
 
           if [ "${{ steps.changes.outputs.linux-kernel }}" == "true" ]; then
             trigger_build "linux-kernel"
+          fi
+
+          if [ "${{ steps.changes.outputs.mullvad-upgrade-tunnel }}" == "true" ]; then
+            trigger_build "mullvad-upgrade-tunnel"
           fi
 
           if [ "${{ steps.changes.outputs.ndppd }}" == "true" ]; then
