@@ -1,0 +1,24 @@
+[[packages]]
+name = "mullvad-upgrade-tunnel"
+# master after v1.0.6: the v1.0.6 tag uses Go 1.23 and older gRPC, x/net and CIRCL
+commit_id = "1c88fc427873a589186318eddb953ed9b2bacd61"
+scm_url = "https://github.com/mullvad/wgephemeralpeer"
+
+build_cmd = """
+
+# Create the install directory
+mkdir -p debian/usr/sbin
+# Uses the vendored Go modules, no module download
+make
+
+# Move the mullvad-upgrade-tunnel binary to the install directory
+mv mullvad-upgrade-tunnel debian/usr/sbin
+
+# Build the Debian package
+fpm --input-type dir --output-type deb --name mullvad-upgrade-tunnel \
+    --version $(git describe --tags --always | cut -c2- | tr - +) --deb-compression gz \
+    --maintainer "VyOS Package Maintainers <maintainers@vyos.net>" \
+    --description "Upgrade a Mullvad WireGuard tunnel to be quantum-resistant" \
+    --url https://github.com/mullvad/wgephemeralpeer \
+    --license GPL-3.0 -C debian --package ..
+"""
